@@ -1,0 +1,1348 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>TrafficMap MVP</title>
+    <!-- Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- Leaflet CSS -->
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
+    <!-- Custom Styles -->
+    <style>
+        #map { height: 100vh; width: 100vw; z-index: 10; }
+        .ui-overlay { z-index: 1000; }
+        /* Smooth transition for map paths */
+        path.leaflet-interactive {
+            transition: stroke-width 0.3s, stroke-opacity 0.3s;
+        }
+        /* Custom scrollbar para la lista de eventos */
+        ::-webkit-scrollbar { width: 6px; }
+        ::-webkit-scrollbar-track { background: transparent; }
+        ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        ::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
+    </style>
+</head>
+<body class="overflow-hidden m-0 p-0 font-sans text-gray-800 bg-gray-100">
+    
+    <!-- Contenedor del Mapa -->
+    <div id="map" class="absolute inset-0"></div>
+
+    <!-- Header / Top Bar -->
+    <header class="absolute top-0 left-0 right-0 bg-white/95 backdrop-blur shadow-sm p-4 ui-overlay flex justify-between items-center border-b border-gray-200">
+        <div class="flex items-center gap-2">
+            <svg class="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 20l-5.447-2.724A1 1 0 013 16.382V5.618a1 1 0 011.447-.894L9 7m0 13l6-3m-6 3V7m6 10l4.553 2.276A1 1 0 0021 18.382V7.618a1 1 0 00-.553-.894L15 4m0 13V4m0 0L9 7"></path></svg>
+            <h1 class="text-2xl font-black bg-clip-text text-transparent bg-gradient-to-r from-blue-600 to-purple-600">TrafficMap<span class="text-sm font-medium text-gray-500 ml-1">MVP</span></h1>
+        </div>
+        <div class="flex gap-3">
+            <button onclick="toggleModal('add-modal')" class="bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-semibold shadow-md shadow-blue-200 transition-all hover:-translate-y-0.5 flex items-center gap-2">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 4v16m8-8H4"></path></svg>
+                Aportar
+            </button>
+            <div id="auth-buttons">
+                <button onclick="toggleModal('login-modal')" class="bg-white hover:bg-gray-50 text-gray-700 px-5 py-2.5 rounded-xl font-semibold shadow-sm border border-gray-200 transition-all hover:border-gray-300">
+                    Acceder
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <!-- Panel Lateral (Lista de eventos activos / Moderación) -->
+    <div class="absolute top-24 left-4 w-80 bg-white/95 backdrop-blur shadow-xl rounded-2xl ui-overlay p-4 flex flex-col max-h-[calc(100vh-14rem)] border border-gray-100">
+        <!-- Pestañas del Panel Lateral para Admin -->
+        <div id="admin-panel-tabs" class="hidden flex border-b border-gray-100 pb-2 mb-3 gap-4">
+            <button id="sidebar-tab-active" onclick="switchSidebarTab('active')" class="text-sm font-bold pb-1.5 border-b-2 border-blue-600 text-blue-600 transition focus:outline-none">Activos</button>
+            <button id="sidebar-tab-pending" onclick="switchSidebarTab('pending')" class="text-sm font-bold pb-1.5 border-b-2 border-transparent text-gray-400 hover:text-gray-700 transition focus:outline-none flex items-center gap-1.5">
+                Moderación
+                <span id="pending-count-badge" class="bg-red-500 text-white text-[10px] px-1.5 py-0.5 rounded-full font-black">0</span>
+            </button>
+        </div>
+
+        <h2 id="sidebar-title" class="text-lg font-bold text-gray-800 mb-3 flex items-center gap-2">
+            <span class="w-2 h-2 rounded-full bg-green-500 animate-pulse"></span>
+            Cortes Activos
+        </h2>
+        <div id="events-list" class="overflow-y-auto pr-2 flex flex-col gap-3">
+            <!-- Events populated by JS -->
+        </div>
+    </div>
+
+    <!-- Barra de Tiempo (Timeline Slider) -->
+    <div class="absolute bottom-8 left-1/2 -translate-x-1/2 w-11/12 max-w-4xl bg-white/95 backdrop-blur rounded-2xl shadow-xl p-5 ui-overlay flex flex-col gap-4 border border-gray-100">
+        <div class="flex justify-between items-end">
+            <div>
+                <p class="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-1">Visualizando Estado En</p>
+                <div class="flex items-center gap-3">
+                    <div id="time-display" class="text-2xl font-black text-gray-800">Cargando fecha...</div>
+                    <input type="date" id="timeline-date-picker" onchange="jumpToDate(this.value)" class="text-xs font-medium px-2.5 py-1.5 border border-gray-200 rounded-lg outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 text-gray-600 bg-white hover:bg-gray-50 cursor-pointer shadow-sm transition">
+                </div>
+            </div>
+            <div class="text-right">
+                <span class="inline-flex items-center gap-1.5 bg-blue-50 text-blue-700 px-3 py-1 rounded-lg text-sm font-medium border border-blue-100">
+                    <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M8 7V3m8 4V3m-9 8h10M5 21h14a2 2 0 002-2V7a2 2 0 00-2-2H5a2 2 0 00-2 2v12a2 2 0 002 2z"></path></svg>
+                    Línea de tiempo
+                </span>
+            </div>
+        </div>
+        <div class="relative w-full flex items-center gap-3">
+            <button onclick="stepTimeline(-1)" class="p-1.5 rounded-full hover:bg-gray-100 text-gray-400 hover:text-blue-600 transition focus:outline-none bg-white shadow-sm border border-gray-200">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 19l-7-7 7-7"></path></svg>
+            </button>
+            <input type="range" id="timeline" class="w-full h-3 bg-gray-200 rounded-full appearance-none cursor-pointer outline-none focus:ring-4 focus:ring-blue-100 transition-all" min="0" max="168" value="0">
+            <button onclick="stepTimeline(1)" class="p-1.5 rounded-full hover:bg-gray-100 text-gray-400 hover:text-blue-600 transition focus:outline-none bg-white shadow-sm border border-gray-200">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+            </button>
+        </div>
+        <div class="flex justify-between text-xs font-medium text-gray-400 px-10">
+            <span id="time-start">Hoy</span>
+            <span id="time-end">+7 Días</span>
+        </div>
+    </div>
+
+    <!-- Banner de Guía para Selección en Mapa -->
+    <div id="selection-banner" class="hidden absolute top-24 left-1/2 -translate-x-1/2 bg-blue-600/95 backdrop-blur-md text-white px-6 py-3.5 rounded-full shadow-2xl ui-overlay flex items-center gap-4 transition-all duration-300 border border-blue-500/30 z-[1500]">
+        <span class="w-2.5 h-2.5 rounded-full bg-green-400 animate-ping"></span>
+        <span id="selection-banner-text" class="font-bold text-sm tracking-wide text-white">Haz clic en el mapa para marcar el INICIO del corte</span>
+        <button onclick="cancelMapSelection()" class="bg-white/20 hover:bg-white/30 text-white text-xs px-3.5 py-1.5 rounded-xl font-bold transition">Cancelar</button>
+    </div>
+
+    <!-- MODAL: Añadir Incidencia -->
+    <div id="add-modal" class="hidden absolute inset-0 bg-gray-900/40 backdrop-blur-sm ui-overlay items-center justify-center p-4 transition-opacity z-[2000]">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-md overflow-hidden transform transition-all scale-100 m-auto mt-[10vh]">
+            <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-gray-50/50">
+                <h3 class="text-xl font-bold text-gray-800">Reportar Restricción</h3>
+                <button onclick="toggleModal('add-modal')" class="text-gray-400 hover:text-gray-600 transition">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+            
+            <div class="p-6 space-y-5 max-h-[60vh] overflow-y-auto">
+                <!-- Pestañas (Tabs) -->
+                <div class="flex border-b border-gray-100 pb-2 gap-4">
+                    <button id="tab-ai" onclick="switchReportTab('ai')" class="text-sm font-bold pb-2 border-b-2 border-blue-600 text-blue-600 transition focus:outline-none">Extracción IA (Simulado)</button>
+                    <button id="tab-manual" onclick="switchReportTab('manual')" class="text-sm font-bold pb-2 border-b-2 border-transparent text-gray-400 hover:text-gray-700 transition focus:outline-none">Reportar Manualmente</button>
+                </div>
+
+                <!-- Tab contenido: IA -->
+                <div id="tab-ai-content" class="space-y-4">
+                    <p class="text-sm text-gray-600">Pega un enlace de una noticia oficial o sube una foto del aviso. Nuestra IA extraerá automáticamente el tramo afectado y las fechas.</p>
+                    
+                    <div class="space-y-2">
+                        <label class="block text-sm font-semibold text-gray-700">URL de la fuente oficial</label>
+                        <input id="ai-url" type="url" placeholder="https://ayuntamiento.es/aviso-trafico" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition">
+                    </div>
+
+                    <div class="flex items-center justify-center w-full relative">
+                        <label id="image-upload-label" class="flex flex-col items-center justify-center w-full h-32 border-2 border-dashed border-gray-300 rounded-xl cursor-pointer bg-gray-50 hover:bg-gray-100 transition relative overflow-hidden">
+                            <div id="image-upload-content" class="flex flex-col items-center justify-center pt-5 pb-6">
+                                <svg class="w-8 h-8 mb-3 text-gray-400" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M3 9a2 2 0 012-2h.93a2 2 0 001.664-.89l.812-1.22A2 2 0 0110.07 4h3.86a2 2 0 011.664.89l.812 1.22A2 2 0 0018.07 7H19a2 2 0 012 2v9a2 2 0 01-2 2H5a2 2 0 01-2-2V9z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 13a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                                <p class="text-sm text-gray-500"><span class="font-semibold">Sube una imagen</span> o usa la cámara</p>
+                            </div>
+                            <img id="image-preview" class="hidden absolute inset-0 w-full h-full object-cover" />
+                            <input id="ai-image" type="file" accept="image/*" capture="environment" class="hidden" onchange="handleImagePreview(event)" />
+                        </label>
+                        <button id="clear-image-btn" onclick="clearImage()" class="hidden absolute -top-2 -right-2 bg-red-500 text-white rounded-full p-1 shadow-md hover:bg-red-600 z-10">
+                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                        </button>
+                    </div>
+                </div>
+
+                <!-- Tab contenido: Manual -->
+                <div id="tab-manual-content" class="hidden space-y-4">
+                    <div class="space-y-1">
+                        <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider">Título de la Incidencia</label>
+                        <input id="manual-title" type="text" placeholder="Ej. Asfaltado y corte de calle" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition">
+                    </div>
+                    
+                    <div class="space-y-1">
+                        <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider">Descripción</label>
+                        <textarea id="manual-desc" rows="2" placeholder="Ej. Tránsito interrumpido sentido centro." class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition"></textarea>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <div class="space-y-1">
+                            <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider">Tipo</label>
+                            <select id="manual-type" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition bg-white">
+                                <option value="obras">Obras (🚧)</option>
+                                <option value="evento">Evento (⛔)</option>
+                                <option value="manifestacion">Manifestación (📢)</option>
+                            </select>
+                        </div>
+                        <div class="space-y-1">
+                            <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider">Trazado</label>
+                            <button onclick="startMapSelection()" class="w-full bg-blue-50 hover:bg-blue-100 text-blue-700 border border-blue-100 px-4 py-3 rounded-xl font-bold transition flex items-center justify-center gap-1.5 text-sm">
+                                <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M17.657 16.657L13.414 20.9a1.998 1.998 0 01-2.827 0l-4.244-4.243a8 8 0 1111.314 0z"></path><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 11a3 3 0 11-6 0 3 3 0 016 0z"></path></svg>
+                                <span id="coords-btn-text">Marcar en mapa</span>
+                            </button>
+                        </div>
+                    </div>
+
+                    <div class="grid grid-cols-2 gap-3">
+                        <div class="space-y-1">
+                            <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider">Fecha Inicio</label>
+                            <input id="manual-start" type="datetime-local" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition text-sm">
+                        </div>
+                        <div class="space-y-1">
+                            <label class="block text-xs font-bold text-gray-500 uppercase tracking-wider">Fecha Fin</label>
+                            <input id="manual-end" type="datetime-local" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition text-sm">
+                        </div>
+                    </div>
+                </div>
+
+                <div id="processing-state" class="hidden bg-blue-50 text-blue-700 p-4 rounded-xl border border-blue-100 flex items-center gap-3">
+                    <svg class="animate-spin h-5 w-5 text-blue-600" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                    <span id="processing-text" class="text-sm font-medium">IA procesando geometría y fechas...</span>
+                </div>
+            </div>
+            
+            <div class="p-6 border-t border-gray-100 bg-gray-50 flex justify-end gap-3">
+                <button onclick="toggleModal('add-modal')" class="px-5 py-2.5 rounded-xl font-medium text-gray-600 hover:bg-gray-200 transition">Cancelar</button>
+                <button id="save-btn" onclick="submitReport()" class="bg-blue-600 hover:bg-blue-700 text-white px-6 py-2.5 rounded-xl font-semibold shadow-md transition">Procesar con IA</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: Login / Registro -->
+    <div id="login-modal" class="hidden absolute inset-0 bg-gray-900/40 backdrop-blur-sm ui-overlay items-center justify-center p-4 transition-opacity z-[2000]">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm overflow-hidden m-auto mt-[10vh]">
+            <div class="p-8 space-y-6">
+                <div class="text-center">
+                    <div class="w-16 h-16 bg-blue-100 rounded-full flex items-center justify-center mx-auto mb-4">
+                        <svg class="w-8 h-8 text-blue-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"></path></svg>
+                    </div>
+                    <h3 id="auth-modal-title" class="text-2xl font-bold text-gray-800">Inicia Sesión</h3>
+                    <p id="auth-modal-desc" class="text-sm text-gray-500 mt-2">Para aportar información o ver más de 3 cortes activos necesitas una cuenta.</p>
+                </div>
+                
+                <div class="space-y-4">
+                    <div>
+                        <label class="block text-xs font-bold text-gray-400 uppercase mb-1">Correo Electrónico</label>
+                        <input id="auth-email" type="email" placeholder="tu@correo.com" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition">
+                    </div>
+                    <div>
+                        <label class="block text-xs font-bold text-gray-400 uppercase mb-1">Contraseña</label>
+                        <input id="auth-password" type="password" placeholder="••••••••" class="w-full px-4 py-3 rounded-xl border border-gray-200 focus:border-blue-500 focus:ring-2 focus:ring-blue-200 outline-none transition">
+                    </div>
+
+
+                    <button id="btn-auth-submit" onclick="submitAuth()" class="w-full bg-blue-600 hover:bg-blue-700 text-white px-4 py-3 rounded-xl font-semibold shadow-md transition">Entrar</button>
+                </div>
+                
+                <div class="text-center border-t border-gray-100 pt-4">
+                    <button id="btn-toggle-auth-mode" onclick="toggleAuthMode()" class="text-sm text-blue-600 hover:text-blue-700 font-semibold transition">¿No tienes cuenta? Regístrate</button>
+                </div>
+            </div>
+            <div class="p-4 bg-gray-50 text-center border-t border-gray-100">
+                <button onclick="toggleModal('login-modal')" class="text-sm text-gray-500 hover:text-gray-800 font-medium transition">Cerrar</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- MODAL: Panel de Administración -->
+    <div id="admin-modal" class="hidden absolute inset-0 bg-gray-900/60 backdrop-blur-sm ui-overlay items-center justify-center p-4 transition-opacity z-[2000]">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-4xl overflow-hidden m-auto mt-[5vh] flex flex-col max-h-[90vh]">
+            <div class="p-6 border-b border-gray-100 flex justify-between items-center bg-purple-50">
+                <h3 class="text-xl font-bold text-purple-900 flex items-center gap-2">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 12l2 2 4-4m5.618-4.016A11.955 11.955 0 0112 2.944a11.955 11.955 0 01-8.618 3.04A12.02 12.02 0 003 9c0 5.591 3.824 10.29 9 11.622 5.176-1.332 9-6.03 9-11.622 0-1.042-.133-2.052-.382-3.016z"></path></svg>
+                    Panel de Administración
+                </h3>
+                <button onclick="toggleModal('admin-modal')" class="text-purple-400 hover:text-purple-600 transition">
+                    <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M6 18L18 6M6 6l12 12"></path></svg>
+                </button>
+            </div>
+            
+            <div class="p-6 overflow-y-auto flex-1">
+                <!-- Estadísticas -->
+                <div class="grid grid-cols-3 gap-4 mb-6" id="admin-stats-container">
+                    <!-- Rellenado por JS -->
+                    <div class="bg-gray-50 p-4 rounded-xl border border-gray-100 text-center animate-pulse h-20"></div>
+                    <div class="bg-gray-50 p-4 rounded-xl border border-gray-100 text-center animate-pulse h-20"></div>
+                    <div class="bg-gray-50 p-4 rounded-xl border border-gray-100 text-center animate-pulse h-20"></div>
+                </div>
+
+                <!-- Vistas de Panel Admin -->
+                <div id="admin-users-view">
+                    <div class="flex justify-between items-center mb-3">
+                        <h4 class="text-sm font-bold text-gray-500 uppercase tracking-wider">Gestión de Usuarios</h4>
+                    </div>
+                    <div class="overflow-x-auto rounded-xl border border-gray-200">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="bg-gray-50 border-b border-gray-200 text-xs text-gray-500 uppercase tracking-wide">
+                                    <th class="p-3 font-semibold">ID</th>
+                                    <th class="p-3 font-semibold">Email</th>
+                                    <th class="p-3 font-semibold">Registro</th>
+                                    <th class="p-3 font-semibold">Rol Actual</th>
+                                    <th class="p-3 font-semibold text-center">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="admin-users-list" class="divide-y divide-gray-100 text-sm">
+                                <tr>
+                                    <td colspan="5" class="p-8 text-center text-gray-400 font-medium">Cargando usuarios...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div id="admin-events-view" class="hidden">
+                    <div class="flex justify-between items-center mb-3">
+                        <h4 id="admin-events-title" class="text-sm font-bold text-gray-500 uppercase tracking-wider">Listado de Incidencias</h4>
+                        <button onclick="showAdminView('users')" class="text-xs font-bold text-blue-600 bg-blue-50 px-3 py-1.5 rounded-lg hover:bg-blue-100 transition">← Volver a Usuarios</button>
+                    </div>
+                    <div class="overflow-x-auto rounded-xl border border-gray-200">
+                        <table class="w-full text-left border-collapse">
+                            <thead>
+                                <tr class="bg-gray-50 border-b border-gray-200 text-xs text-gray-500 uppercase tracking-wide">
+                                    <th class="p-3 font-semibold">ID</th>
+                                    <th class="p-3 font-semibold">Título</th>
+                                    <th class="p-3 font-semibold">Estado</th>
+                                    <th class="p-3 font-semibold text-center">Acciones</th>
+                                </tr>
+                            </thead>
+                            <tbody id="admin-events-list" class="divide-y divide-gray-100 text-sm">
+                                <tr>
+                                    <td colspan="4" class="p-8 text-center text-gray-400 font-medium">Cargando incidencias...</td>
+                                </tr>
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+            
+            <div class="p-4 bg-gray-50 text-right border-t border-gray-100">
+                <button onclick="toggleModal('admin-modal')" class="px-5 py-2.5 rounded-xl font-medium text-gray-600 hover:bg-gray-200 transition">Cerrar Panel</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Leaflet JS -->
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+    
+    <!-- Lógica de la App -->
+    <script>
+        // Modal Logic
+        function toggleModal(modalId) {
+            const modal = document.getElementById(modalId);
+            if (modal.classList.contains('hidden')) {
+                modal.classList.remove('hidden');
+                modal.classList.add('flex');
+            } else {
+                modal.classList.add('hidden');
+                modal.classList.remove('flex');
+            }
+        }
+
+        let activeTab = 'ai';
+        function switchReportTab(tab) {
+            activeTab = tab;
+            const tabAi = document.getElementById('tab-ai');
+            const tabManual = document.getElementById('tab-manual');
+            const contentAi = document.getElementById('tab-ai-content');
+            const contentManual = document.getElementById('tab-manual-content');
+            const saveBtn = document.getElementById('save-btn');
+
+            if (tab === 'ai') {
+                tabAi.className = "text-sm font-bold pb-2 border-b-2 border-blue-600 text-blue-600 transition focus:outline-none";
+                tabManual.className = "text-sm font-bold pb-2 border-b-2 border-transparent text-gray-400 hover:text-gray-700 transition focus:outline-none";
+                contentAi.classList.remove('hidden');
+                contentManual.classList.add('hidden');
+                saveBtn.innerText = "Procesar con IA";
+            } else {
+                tabManual.className = "text-sm font-bold pb-2 border-b-2 border-blue-600 text-blue-600 transition focus:outline-none";
+                tabAi.className = "text-sm font-bold pb-2 border-b-2 border-transparent text-gray-400 hover:text-gray-700 transition focus:outline-none";
+                contentManual.classList.remove('hidden');
+                contentAi.classList.add('hidden');
+                saveBtn.innerText = "Guardar Incidencia";
+            }
+        }
+
+        function simulateProcess() {
+            const state = document.getElementById('processing-state');
+            const stateText = document.getElementById('processing-text');
+            stateText.innerText = "IA procesando geometría y fechas...";
+            state.classList.remove('hidden');
+            setTimeout(() => {
+                state.classList.add('hidden');
+                toggleModal('add-modal');
+                alert("Extracción IA completada. (Mock) Geometría y fechas guardadas pendientes de moderación.");
+            }, 2500);
+        }
+
+        // Map Logic (Centrado en Madrid para ejemplo general)
+        const map = L.map('map', {
+            zoomControl: false // Movemos zoom para que no pise la UI
+        }).setView([40.4168, -3.7038], 14);
+
+        L.control.zoom({ position: 'topright' }).addTo(map);
+
+        L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+            attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors &copy; <a href="https://carto.com/attributions">CARTO</a>',
+            subdomains: 'abcd',
+            maxZoom: 20
+        }).addTo(map);
+
+        // Styling for GeoJSON features
+        const defaultStyle = {
+            color: "#ef4444", // red-500
+            weight: 6,
+            opacity: 0.8
+        };
+        const obrasStyle = {
+            color: "#f59e0b", // amber-500
+            weight: 6,
+            opacity: 0.8,
+            dashArray: '10, 10'
+        };
+
+        // Generar Fechas Base
+        const now = new Date();
+        let startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
+        const hoursInMs = 60 * 60 * 1000;
+
+        // Formateador de fechas
+        const dateFormatter = new Intl.DateTimeFormat('es-ES', { 
+            weekday: 'short', month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' 
+        });
+
+        // Función de escape para mitigar ataques XSS (inyección de HTML)
+        function escapeHTML(str) {
+            if (!str) return '';
+            return str
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;')
+                .replace(/'/g, '&#39;');
+        }
+
+        // Eventos Mockeados (GeoJSON) de respaldo
+        const trafficEvents = [
+            {
+                id: 1,
+                title: 'Asfaltado Gran Vía',
+                description: 'Corte total sentido Plaza España por renovación de firme.',
+                type: 'obras',
+                startOffset: 12,
+                endOffset: 48,
+                geometry: {
+                    type: 'LineString',
+                    coordinates: [[-3.711555,40.423057],[-3.71148,40.423098],[-3.711382,40.423164],[-3.711313,40.423196],[-3.711252,40.423202],[-3.711212,40.423194],[-3.711171,40.423183],[-3.711141,40.423169],[-3.711112,40.423142],[-3.711081,40.423113],[-3.711071,40.423105],[-3.710812,40.422697],[-3.710667,40.422493],[-3.710606,40.422497],[-3.710554,40.422498],[-3.710538,40.422491],[-3.709523,40.422155],[-3.709432,40.422137],[-3.709362,40.422137],[-3.709362,40.422189],[-3.709361,40.422231],[-3.709359,40.422284],[-3.709353,40.422301],[-3.709217,40.422359],[-3.709091,40.42228],[-3.709046,40.422252],[-3.708997,40.422221],[-3.70821,40.42172],[-3.708154,40.421686],[-3.708094,40.421648],[-3.707986,40.421579],[-3.707935,40.421547],[-3.707822,40.421473],[-3.707697,40.421393],[-3.707644,40.421358],[-3.707585,40.421321],[-3.707369,40.421185],[-3.707179,40.421064],[-3.707151,40.421047],[-3.707067,40.420994],[-3.707019,40.420963],[-3.698352,40.419368],[-3.698178,40.419318],[-3.697447,40.419109]]
+                }
+            },
+            {
+                id: 2,
+                title: 'Maratón Popular',
+                description: 'Corte por evento deportivo. Desvíos señalizados.',
+                type: 'evento',
+                startOffset: 30,
+                endOffset: 38,
+                geometry: {
+                    type: 'LineString',
+                    coordinates: [[-3.693352,40.409674],[-3.693378,40.409681],[-3.692344,40.419402]]
+                }
+            },
+            {
+                id: 3,
+                title: 'Manifestación Paseo del Prado',
+                description: 'Corte parcial de carriles por aglomeración.',
+                type: 'manifestacion',
+                startOffset: 5,
+                endOffset: 10,
+                geometry: {
+                    type: 'Polygon',
+                    coordinates: [[[-3.6934, 40.4136], [-3.6917, 40.4140], [-3.6938, 40.4182], [-3.6946, 40.4180], [-3.6934, 40.4136]]]
+                }
+            }
+        ];
+
+        let eventLayers = {};
+
+        // Variables para selección interactiva en mapa
+        let isSelectingOnMap = false;
+        let startCoords = null;
+        let endCoords = null;
+        let startMarker = null;
+        let endMarker = null;
+
+        function startMapSelection() {
+            toggleModal('add-modal');
+            isSelectingOnMap = true;
+            startCoords = null;
+            endCoords = null;
+            
+            if (startMarker) map.removeLayer(startMarker);
+            if (endMarker) map.removeLayer(endMarker);
+            startMarker = null;
+            endMarker = null;
+
+            const banner = document.getElementById('selection-banner');
+            const bannerText = document.getElementById('selection-banner-text');
+            bannerText.innerText = "Haz clic en el mapa para marcar el INICIO del corte";
+            banner.classList.remove('hidden');
+            banner.classList.add('flex');
+        }
+
+        function cancelMapSelection() {
+            isSelectingOnMap = false;
+            if (startMarker) map.removeLayer(startMarker);
+            if (endMarker) map.removeLayer(endMarker);
+            startMarker = null;
+            endMarker = null;
+
+            const banner = document.getElementById('selection-banner');
+            banner.classList.add('hidden');
+            banner.classList.remove('flex');
+
+            toggleModal('add-modal');
+        }
+
+        map.on('click', function(e) {
+            if (!isSelectingOnMap) return;
+
+            const lat = e.latlng.lat;
+            const lng = e.latlng.lng;
+
+            if (!startCoords) {
+                startCoords = [lng, lat];
+                startMarker = L.marker(e.latlng, {
+                    icon: L.icon({
+                        iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-green.png',
+                        shadowUrl: 'https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
+                        iconSize: [25, 41],
+                        iconAnchor: [12, 41],
+                        popupAnchor: [1, -34],
+                        shadowSize: [41, 41]
+                    })
+                }).addTo(map);
+                document.getElementById('selection-banner-text').innerText = "Haz clic en el mapa para marcar el FIN del corte";
+            } else if (!endCoords) {
+                endCoords = [lng, lat];
+                endMarker = L.marker(e.latlng, {
+                    icon: L.icon({
+                        iconUrl: 'https://raw.githubusercontent.com/pointhi/leaflet-color-markers/master/img/marker-icon-2x-red.png',
+                        shadowUrl: 'https://cdnjs.github.com/ajax/libs/leaflet/1.7.1/images/marker-shadow.png',
+                        iconSize: [25, 41],
+                        iconAnchor: [12, 41],
+                        popupAnchor: [1, -34],
+                        shadowSize: [41, 41]
+                    })
+                }).addTo(map);
+
+                isSelectingOnMap = false;
+                document.getElementById('selection-banner').classList.add('hidden');
+                document.getElementById('selection-banner').classList.remove('flex');
+                document.getElementById('coords-btn-text').innerText = "📍 Tramo marcado";
+                toggleModal('add-modal');
+            }
+        });
+
+        let base64ImageToUpload = null;
+
+        function handleImagePreview(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                base64ImageToUpload = e.target.result;
+                document.getElementById('image-upload-content').classList.add('hidden');
+                const preview = document.getElementById('image-preview');
+                preview.src = base64ImageToUpload;
+                preview.classList.remove('hidden');
+                document.getElementById('clear-image-btn').classList.remove('hidden');
+                
+                // Clear URL if image is uploaded
+                const urlInput = document.getElementById('ai-url');
+                if(urlInput) urlInput.value = '';
+            };
+            reader.readAsDataURL(file);
+        }
+
+        function clearImage() {
+            base64ImageToUpload = null;
+            document.getElementById('ai-image').value = '';
+            document.getElementById('image-upload-content').classList.remove('hidden');
+            document.getElementById('image-preview').classList.add('hidden');
+            document.getElementById('image-preview').src = '';
+            document.getElementById('clear-image-btn').classList.add('hidden');
+        }
+
+        async function submitAIReport() {
+            const urlInput = document.getElementById('ai-url');
+            const url = urlInput ? urlInput.value.trim() : '';
+            
+            if (!url && !base64ImageToUpload) {
+                alert('Por favor, introduce una URL de noticia válida o sube una captura/foto.');
+                return;
+            }
+
+            const state = document.getElementById('processing-state');
+            const stateText = document.getElementById('processing-text');
+            stateText.innerText = base64ImageToUpload ? "IA analizando la imagen y extrayendo red viaria..." : "IA procesando noticia y extrayendo red viaria...";
+            state.classList.remove('hidden');
+
+            const token = localStorage.getItem('token');
+            const headers = { 'Content-Type': 'application/json' };
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
+            try {
+                let apiEndpoint = '/api/events/extract-ai';
+                let payload = { url };
+
+                if (base64ImageToUpload) {
+                    apiEndpoint = '/api/events/extract-image';
+                    payload = { imageBase64: base64ImageToUpload };
+                }
+
+                const response = await fetch(apiEndpoint, {
+                    method: 'POST',
+                    headers: headers,
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Error al procesar con IA');
+
+                if (urlInput) urlInput.value = '';
+                clearImage();
+
+                toggleModal('add-modal');
+                await loadEvents();
+                
+                // Centrar mapa en el nuevo evento si tiene geometría y capas asociadas
+                if (data.event && data.event.id && eventLayers[data.event.id]) {
+                    const item = eventLayers[data.event.id];
+                    map.fitBounds(item.layer.getBounds(), { padding: [20, 20], maxZoom: 16 });
+                    item.layer.openPopup();
+                }
+
+                alert(data.message || 'Incidencia extraída con éxito por la IA.');
+                
+                // Recargar conteo de pendientes si somos admin
+                if (currentUser && currentUser.role === 'admin') {
+                    await loadPendingEventsCount();
+                }
+            } catch (err) {
+                console.error(err);
+                alert(`Error: ${err.message}`);
+            } finally {
+                state.classList.add('hidden');
+            }
+        }
+
+        async function submitReport() {
+            if (activeTab === 'ai') {
+                submitAIReport();
+                return;
+            }
+
+            const title = document.getElementById('manual-title').value.trim();
+            const description = document.getElementById('manual-desc').value.trim();
+            const type = document.getElementById('manual-type').value;
+            const startTimeStr = document.getElementById('manual-start').value;
+            const endTimeStr = document.getElementById('manual-end').value;
+
+            if (!title) {
+                alert('Por favor, introduce un título.');
+                return;
+            }
+            if (!startCoords || !endCoords) {
+                alert('Por favor, selecciona el tramo en el mapa.');
+                return;
+            }
+            if (!startTimeStr || !endTimeStr) {
+                alert('Por favor, introduce las fechas de inicio y fin.');
+                return;
+            }
+
+            const state = document.getElementById('processing-state');
+            const stateText = document.getElementById('processing-text');
+            stateText.innerText = "Enviando incidencia y calculando ruta...";
+            state.classList.remove('hidden');
+
+            const payload = {
+                title,
+                description: description || null,
+                restriction_type: type,
+                start_time: new Date(startTimeStr).toISOString(),
+                end_time: new Date(endTimeStr).toISOString(),
+                start_coords: startCoords,
+                end_coords: endCoords,
+                source_type: 'manual'
+            };
+
+            const token = localStorage.getItem('token');
+            const headers = { 'Content-Type': 'application/json' };
+            if (token) {
+                headers['Authorization'] = `Bearer ${token}`;
+            }
+
+            try {
+                const response = await fetch('/api/events', {
+                    method: 'POST',
+                    headers: headers,
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Error al guardar');
+
+                if (startMarker) map.removeLayer(startMarker);
+                if (endMarker) map.removeLayer(endMarker);
+                startMarker = null; endMarker = null; startCoords = null; endCoords = null;
+                document.getElementById('coords-btn-text').innerText = "Marcar en mapa";
+                toggleModal('add-modal');
+                await loadEvents();
+                alert(data.message || 'Incidencia guardada exitosamente.');
+                
+                // Recargar conteo de pendientes si somos admin
+                if (currentUser && currentUser.role === 'admin') {
+                    await loadPendingEventsCount();
+                }
+            } catch (err) {
+                console.error(err);
+                alert(`Error: ${err.message}`);
+            } finally {
+                state.classList.add('hidden');
+            }
+        }
+
+        function initializeMockEvents() {
+            trafficEvents.forEach(evt => {
+                evt.startTime = new Date(startOfToday.getTime() + evt.startOffset * hoursInMs);
+                evt.endTime = new Date(startOfToday.getTime() + evt.endOffset * hoursInMs);
+            });
+
+            trafficEvents.forEach(evt => {
+                const style = evt.type === 'obras' ? obrasStyle : defaultStyle;
+                const layer = L.geoJSON(evt.geometry, { style: style });
+                layer.bindPopup(`<b>${escapeHTML(evt.title)}</b><br>${escapeHTML(evt.description)}<br><br><span class="text-xs text-gray-500">Desde: ${dateFormatter.format(evt.startTime)}<br>Hasta: ${dateFormatter.format(evt.endTime)}</span>`);
+                eventLayers[evt.id] = { data: evt, layer: layer, active: false };
+            });
+            updateState();
+        }
+
+        async function loadEvents() {
+            try {
+                const response = await fetch('/api/events');
+                if (!response.ok) throw new Error('API fallo');
+                const apiEvents = await response.json();
+
+                Object.values(eventLayers).forEach(item => { if (item.active) map.removeLayer(item.layer); });
+                eventLayers = {};
+
+                apiEvents.forEach(evt => {
+                    const formattedEvt = {
+                        id: evt.id,
+                        title: evt.title,
+                        description: evt.description || '',
+                        type: evt.restriction_type,
+                        startTime: new Date(evt.start_time),
+                        endTime: new Date(evt.end_time),
+                        geometry: evt.geometry
+                    };
+                    const style = formattedEvt.type === 'obras' ? obrasStyle : defaultStyle;
+                    const layer = L.geoJSON(formattedEvt.geometry, { style: style });
+                    layer.bindPopup(`<b>${escapeHTML(formattedEvt.title)}</b><br>${escapeHTML(formattedEvt.description)}<br><br><span class="text-xs text-gray-500">Desde: ${dateFormatter.format(formattedEvt.startTime)}<br>Hasta: ${dateFormatter.format(formattedEvt.endTime)}</span>`);
+                    eventLayers[formattedEvt.id] = { data: formattedEvt, layer: layer, active: false };
+                });
+                updateState();
+            } catch (error) {
+                console.error('Error cargando incidencias de la base de datos:', error);
+                console.warn('Usando incidencias mock de respaldo.');
+                initializeMockEvents();
+            }
+        }
+
+        // Lógica de la línea de tiempo
+        const timeline = document.getElementById('timeline');
+        const eventsListContainer = document.getElementById('events-list');
+
+        function updateState() {
+            const currentHourOffset = parseInt(timeline.value);
+            const currentTime = new Date(startOfToday.getTime() + currentHourOffset * hoursInMs);
+            document.getElementById('time-display').innerText = dateFormatter.format(currentTime);
+
+            let activeCount = 0;
+            eventsListContainer.innerHTML = '';
+
+            Object.values(eventLayers).forEach(item => {
+                const isNowActive = currentTime >= item.data.startTime && currentTime <= item.data.endTime;
+                if (isNowActive && !item.active) {
+                    item.layer.addTo(map);
+                    item.active = true;
+                } else if (!isNowActive && item.active) {
+                    map.removeLayer(item.layer);
+                    item.active = false;
+                }
+
+                if (isNowActive) {
+                    activeCount++;
+                    const typeColor = item.data.type === 'obras' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700';
+                    const icon = item.data.type === 'obras' ? '🚧' : '⛔';
+                    
+                    const card = document.createElement('div');
+                    card.className = "bg-white border border-gray-100 p-3 rounded-xl shadow-sm hover:shadow-md transition cursor-pointer";
+                    card.innerHTML = `
+                        <div class="flex justify-between items-start mb-1">
+                            <h4 class="font-bold text-gray-800 text-sm leading-tight">${icon} ${escapeHTML(item.data.title)}</h4>
+                            <span class="text-[10px] font-bold px-2 py-0.5 rounded-md ${typeColor} uppercase">${escapeHTML(item.data.type)}</span>
+                        </div>
+                        <p class="text-xs text-gray-500 mb-2 line-clamp-2">${escapeHTML(item.data.description)}</p>
+                        <div class="flex items-center text-[10px] text-gray-400 font-medium">
+                            <svg class="w-3 h-3 mr-1" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                            Hasta ${dateFormatter.format(item.data.endTime)}
+                        </div>
+                    `;
+                    card.onclick = () => {
+                        map.fitBounds(item.layer.getBounds(), { padding: [20, 20], maxZoom: 16 });
+                        item.layer.openPopup();
+                    };
+                    eventsListContainer.appendChild(card);
+                }
+            });
+
+            if (activeCount === 0) {
+                eventsListContainer.innerHTML = `
+                    <div class="text-center py-5 text-gray-500 flex flex-col items-center">
+                        <svg class="w-12 h-12 mb-3 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        <p class="text-sm font-medium mb-1">No hay cortes en esta hora.</p>
+                        <p class="text-xs text-gray-400 mb-4 px-2">Puedes consultar fuentes oficiales para ver o importar incidencias.</p>
+                        <div class="flex flex-col gap-2 w-full">
+                            <a href="https://nap.dgt.es/" target="_blank" class="text-xs bg-gray-50 hover:bg-gray-100 border border-gray-200 text-gray-600 px-3 py-2 rounded-lg transition font-medium flex items-center justify-center gap-1"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg> Punto de Acceso Nacional (NAP)</a>
+                            <a href="https://etraffic.dgt.es/etrafficWEB/" target="_blank" class="text-xs bg-gray-50 hover:bg-gray-100 border border-gray-200 text-gray-600 px-3 py-2 rounded-lg transition font-medium flex items-center justify-center gap-1"><svg class="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M10 6H6a2 2 0 00-2 2v10a2 2 0 002 2h10a2 2 0 002-2v-4M14 4h6m0 0v6m0-6L10 14"></path></svg> e-Traffic DGT</a>
+                        </div>
+                    </div>`;
+            }
+        }
+
+        function stepTimeline(step) {
+            const currentVal = parseInt(timeline.value);
+            const maxVal = parseInt(timeline.max);
+            const minVal = parseInt(timeline.min);
+            const newVal = currentVal + step;
+            
+            if (newVal >= minVal && newVal <= maxVal) {
+                timeline.value = newVal;
+                updateState();
+            }
+        }
+
+        function jumpToDate(dateString) {
+            if (!dateString) return;
+            const parts = dateString.split('-');
+            if (parts.length === 3) {
+                startOfToday = new Date(parts[0], parts[1] - 1, parts[2], 0, 0, 0);
+                document.getElementById('timeline').value = 0;
+                
+                const shortDateFmt = new Intl.DateTimeFormat('es-ES', { day: '2-digit', month: 'short' });
+                document.getElementById('time-start').innerText = shortDateFmt.format(startOfToday);
+                const endWeek = new Date(startOfToday.getTime() + 168 * hoursInMs);
+                document.getElementById('time-end').innerText = shortDateFmt.format(endWeek);
+                
+                updateState();
+            }
+        }
+
+        // Variables de sesión y moderación
+        let currentUser = null;
+        let authMode = 'login';
+        let activeSidebarTab = 'active';
+        let previewLayer = null;
+
+        // Decodificador simple de JWT en cliente
+        function decodeJWT(t) {
+            try {
+                const base64Url = t.split('.')[1];
+                const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
+                const jsonPayload = decodeURIComponent(window.atob(base64).split('').map(function(c) {
+                    return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
+                }).join(''));
+                return JSON.parse(jsonPayload);
+            } catch (e) {
+                return null;
+            }
+        }
+
+        function toggleAuthMode() {
+            authMode = authMode === 'login' ? 'register' : 'login';
+            const title = document.getElementById('auth-modal-title');
+            const desc = document.getElementById('auth-modal-desc');
+            const submitBtn = document.getElementById('btn-auth-submit');
+            const toggleLink = document.getElementById('btn-toggle-auth-mode');
+
+            if (authMode === 'register') {
+                title.innerText = "Crear Cuenta";
+                desc.innerText = "Regístrate para poder reportar incidencias e interactuar con el mapa.";
+                submitBtn.innerText = "Registrarse";
+                toggleLink.innerText = "¿Ya tienes cuenta? Inicia sesión";
+            } else {
+                title.innerText = "Inicia Sesión";
+                desc.innerText = "Para aportar información o ver más de 3 cortes activos necesitas una cuenta.";
+                submitBtn.innerText = "Entrar";
+                toggleLink.innerText = "¿No tienes cuenta? Regístrate";
+            }
+        }
+
+        async function submitAuth() {
+            const email = document.getElementById('auth-email').value.trim();
+            const password = document.getElementById('auth-password').value;
+
+            if (!email || !password) {
+                alert('Por favor, rellena todos los campos.');
+                return;
+            }
+
+            const url = authMode === 'login' ? '/api/auth/login' : '/api/auth/register';
+            const payload = { email, password };
+
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify(payload)
+                });
+
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Error en autenticación');
+
+                localStorage.setItem('token', data.token);
+                
+                alert(authMode === 'login' ? '¡Sesión iniciada con éxito!' : '¡Registro y login completados con éxito!');
+                
+                document.getElementById('auth-email').value = '';
+                document.getElementById('auth-password').value = '';
+
+                toggleModal('login-modal');
+                updateSessionUI();
+                await loadEvents();
+            } catch (err) {
+                console.error(err);
+                alert(`Error: ${err.message}`);
+            }
+        }
+
+        function updateSessionUI() {
+            const authButtons = document.getElementById('auth-buttons');
+            const token = localStorage.getItem('token');
+            const adminTabs = document.getElementById('admin-panel-tabs');
+
+            if (token) {
+                currentUser = decodeJWT(token);
+                if (currentUser) {
+                    let adminBtn = '';
+                    if (currentUser.role === 'admin') {
+                        adminBtn = `<button onclick="toggleModal('admin-modal'); loadUsers();" class="bg-purple-600 hover:bg-purple-700 text-white px-4 py-2 rounded-xl font-bold text-xs shadow-md transition-all mr-1">🛡️ Panel Admin</button>`;
+                    }
+                    authButtons.innerHTML = `
+                        <div class="flex items-center gap-2">
+                            ${adminBtn}
+                            <span class="text-xs font-bold text-gray-600 bg-gray-100 px-3 py-2 rounded-xl border border-gray-200 hidden md:inline">
+                                👤 ${escapeHTML(currentUser.email)} (${escapeHTML(currentUser.role.toUpperCase())})
+                            </span>
+                            <button onclick="logout()" class="bg-red-50 hover:bg-red-100 text-red-600 px-4 py-2.5 rounded-xl font-semibold shadow-sm border border-red-100 transition-all text-xs">
+                                Salir
+                            </button>
+                        </div>
+                    `;
+
+                    if (currentUser.role === 'admin') {
+                        adminTabs.classList.remove('hidden');
+                        adminTabs.classList.add('flex');
+                        document.getElementById('sidebar-title').classList.add('hidden');
+                        loadPendingEventsCount();
+                    } else {
+                        adminTabs.classList.add('hidden');
+                        adminTabs.classList.remove('flex');
+                        document.getElementById('sidebar-title').classList.remove('hidden');
+                        switchSidebarTab('active');
+                    }
+                    return;
+                }
+            }
+
+            currentUser = null;
+            authButtons.innerHTML = `
+                <button onclick="toggleModal('login-modal')" class="bg-white hover:bg-gray-50 text-gray-700 px-5 py-2.5 rounded-xl font-semibold shadow-sm border border-gray-200 transition-all hover:border-gray-300">
+                    Acceder
+                </button>
+            `;
+            adminTabs.classList.add('hidden');
+            adminTabs.classList.remove('flex');
+            document.getElementById('sidebar-title').classList.remove('hidden');
+            switchSidebarTab('active');
+        }
+
+        function logout() {
+            localStorage.removeItem('token');
+            currentUser = null;
+            if (previewLayer) {
+                map.removeLayer(previewLayer);
+                previewLayer = null;
+            }
+            alert('Has cerrado sesión.');
+            updateSessionUI();
+            loadEvents();
+        }
+
+        function switchSidebarTab(tab) {
+            activeSidebarTab = tab;
+            const tabActive = document.getElementById('sidebar-tab-active');
+            const tabPending = document.getElementById('sidebar-tab-pending');
+
+            if (tab === 'active') {
+                tabActive.className = "text-sm font-bold pb-1.5 border-b-2 border-blue-600 text-blue-600 transition focus:outline-none";
+                tabPending.className = "text-sm font-bold pb-1.5 border-b-2 border-transparent text-gray-400 hover:text-gray-700 transition focus:outline-none flex items-center gap-1.5";
+                if (previewLayer) {
+                    map.removeLayer(previewLayer);
+                    previewLayer = null;
+                }
+                updateState();
+            } else {
+                tabPending.className = "text-sm font-bold pb-1.5 border-b-2 border-blue-600 text-blue-600 transition focus:outline-none flex items-center gap-1.5";
+                tabActive.className = "text-sm font-bold pb-1.5 border-b-2 border-transparent text-gray-400 hover:text-gray-700 transition focus:outline-none";
+                loadPendingEvents();
+            }
+        }
+
+        async function loadPendingEventsCount() {
+            const token = localStorage.getItem('token');
+            if (!token) return;
+
+            try {
+                const response = await fetch('/api/events/pending', {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                if (response.ok) {
+                    const data = await response.json();
+                    document.getElementById('pending-count-badge').innerText = data.length;
+                    if (activeSidebarTab === 'pending') {
+                        renderPendingEvents(data);
+                    }
+                }
+            } catch (err) {
+                console.error(err);
+            }
+        }
+
+        async function loadPendingEvents() {
+            const token = localStorage.getItem('token');
+            if (!token) return;
+
+            try {
+                const response = await fetch('/api/events/pending', {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                if (!response.ok) throw new Error('Error al cargar pendientes');
+                const data = await response.json();
+                renderPendingEvents(data);
+                document.getElementById('pending-count-badge').innerText = data.length;
+            } catch (err) {
+                console.error(err);
+                eventsListContainer.innerHTML = `<p class="text-xs text-red-500 text-center py-4">Error al cargar pendientes: ${escapeHTML(err.message)}</p>`;
+            }
+        }
+
+        function renderPendingEvents(events) {
+            eventsListContainer.innerHTML = '';
+            if (events.length === 0) {
+                eventsListContainer.innerHTML = `
+                    <div class="text-center py-6 text-gray-500 flex flex-col items-center">
+                        <svg class="w-10 h-10 mb-2 text-gray-300" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12l2 2 4-4m6 2a9 9 0 11-18 0 9 9 0 0118 0z"></path></svg>
+                        <p class="text-xs font-bold mb-1">Sin incidencias pendientes</p>
+                        <p class="text-[10px] text-gray-400">Todo al día.</p>
+                    </div>
+                `;
+                return;
+            }
+
+            events.forEach(item => {
+                const card = document.createElement('div');
+                card.className = "bg-white border border-gray-100 p-3 rounded-xl shadow-sm hover:shadow-md transition flex flex-col gap-2 cursor-pointer";
+                
+                const formattedEnd = dateFormatter.format(new Date(item.end_time));
+                const typeColor = item.restriction_type === 'obras' ? 'bg-amber-100 text-amber-700' : 'bg-red-100 text-red-700';
+                const icon = item.restriction_type === 'obras' ? '🚧' : '⛔';
+
+                card.innerHTML = `
+                    <div class="flex justify-between items-start">
+                        <h4 class="font-bold text-gray-800 text-xs leading-tight">${icon} ${escapeHTML(item.title)}</h4>
+                        <span class="text-[9px] font-bold px-1.5 py-0.5 rounded-md ${typeColor} uppercase">${escapeHTML(item.restriction_type)}</span>
+                    </div>
+                    <p class="text-[11px] text-gray-500 line-clamp-2">${escapeHTML(item.description)}</p>
+                    <div class="text-[10px] text-gray-400 font-medium">
+                        Hasta ${formattedEnd}
+                    </div>
+                    ${item.source_url ? `<a href="${escapeHTML(item.source_url)}" target="_blank" class="text-[10px] text-blue-500 underline truncate">Fuente oficial</a>` : ''}
+                    
+                    <div class="flex gap-2 mt-1">
+                        <button onclick="moderateEvent('${item.id}', 'approve')" class="flex-1 bg-green-500 hover:bg-green-600 text-white text-[10px] font-bold py-1.5 rounded-lg transition shadow-sm">
+                            Aprobar
+                        </button>
+                        <button onclick="moderateEvent('${item.id}', 'reject')" class="flex-1 bg-red-500 hover:bg-red-600 text-white text-[10px] font-bold py-1.5 rounded-lg transition shadow-sm">
+                            Rechazar
+                        </button>
+                    </div>
+                `;
+
+                card.addEventListener('click', (e) => {
+                    if (e.target.tagName === 'BUTTON' || e.target.tagName === 'A') return;
+                    previewPendingGeometry(item);
+                });
+
+                eventsListContainer.appendChild(card);
+            });
+        }
+
+        function previewPendingGeometry(item) {
+            if (previewLayer) map.removeLayer(previewLayer);
+            
+            const style = item.restriction_type === 'obras' ? obrasStyle : defaultStyle;
+            previewLayer = L.geoJSON(item.geometry, { 
+                style: { ...style, color: '#3b82f6', dashArray: '5, 5' } 
+            }).addTo(map);
+            
+            map.fitBounds(previewLayer.getBounds(), { padding: [40, 40], maxZoom: 16 });
+            previewLayer.bindPopup(`<b>[PENDIENTE DE MODERAR]</b><br><b>${escapeHTML(item.title)}</b><br>${escapeHTML(item.description)}`).openPopup();
+        }
+
+        async function moderateEvent(id, action) {
+            const token = localStorage.getItem('token');
+            if (!token) return;
+
+            const url = `/api/events/${id}/${action}`;
+
+            try {
+                const response = await fetch(url, {
+                    method: 'POST',
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error || 'Error al moderar');
+
+                if (previewLayer) {
+                    map.removeLayer(previewLayer);
+                    previewLayer = null;
+                }
+
+                alert(action === 'approve' ? '¡Incidencia aprobada y visible en el mapa!' : 'Incidencia rechazada.');
+                
+                await loadEvents();
+                await loadPendingEventsCount();
+
+                // Refrescar estadísticas globales del panel admin
+                if (document.getElementById('admin-stats-container')) {
+                    loadUsers();
+                }
+
+                // Refrescar tabla de eventos si está abierta
+                const eventsView = document.getElementById('admin-events-view');
+                if (eventsView && !eventsView.classList.contains('hidden')) {
+                    const titleText = document.getElementById('admin-events-title').innerText;
+                    const filter = titleText.includes('Pendientes') ? 'pending' : 'all';
+                    loadAdminEvents(filter);
+                }
+            } catch (err) {
+                console.error(err);
+                alert(`Error: ${err.message}`);
+            }
+        }
+
+        // Listeners
+        timeline.addEventListener('input', updateState);
+
+        // Set initial state
+        document.getElementById('time-start').innerText = new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric' }).format(startOfToday);
+        const endDay = new Date(startOfToday.getTime() + 168 * hoursInMs);
+        document.getElementById('time-end').innerText = new Intl.DateTimeFormat('es-ES', { weekday: 'short', day: 'numeric' }).format(endDay);
+        
+        loadEvents();
+        updateSessionUI();
+
+        // Extra: Animación inicial para mostrar la funcionalidad de la línea de tiempo
+        setTimeout(() => {
+            if (timeline.value == 0) {
+                let val = 0;
+                const interval = setInterval(() => {
+                    val += 1;
+                    timeline.value = val;
+                    updateState();
+                    if(val >= 12) clearInterval(interval); 
+                }, 80);
+            }
+        }, 800);
+
+        // ==============================
+        // PANEL DE ADMINISTRACIÓN
+        // ==============================
+        
+        async function loadUsers() {
+            const token = localStorage.getItem('token');
+            if (!token) return;
+
+            try {
+                const response = await fetch(`/api/auth/users?t=${Date.now()}`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                
+                if (!response.ok) throw new Error('No autorizado');
+                
+                const data = await response.json();
+                
+                // Actualizar Estadísticas
+                const statsContainer = document.getElementById('admin-stats-container');
+                statsContainer.innerHTML = `
+                    <div onclick="showAdminView('users')" class="bg-blue-50 p-4 rounded-xl border border-blue-100 text-center shadow-sm cursor-pointer hover:bg-blue-100 transition">
+                        <p class="text-xs text-blue-600 font-bold uppercase tracking-wider mb-1">Total Usuarios</p>
+                        <p class="text-3xl font-black text-blue-900">${data.stats.total_users}</p>
+                    </div>
+                    <div onclick="showAdminView('events', 'all')" class="bg-purple-50 p-4 rounded-xl border border-purple-100 text-center shadow-sm cursor-pointer hover:bg-purple-100 transition">
+                        <p class="text-xs text-purple-600 font-bold uppercase tracking-wider mb-1">Total Incidencias</p>
+                        <p class="text-3xl font-black text-purple-900">${data.stats.total_events}</p>
+                    </div>
+                    <div onclick="showAdminView('events', 'pending')" class="bg-red-50 p-4 rounded-xl border border-red-100 text-center shadow-sm cursor-pointer hover:bg-red-100 transition">
+                        <p class="text-xs text-red-600 font-bold uppercase tracking-wider mb-1">Pendientes Moderación</p>
+                        <p class="text-3xl font-black text-red-900">${data.stats.pending_events}</p>
+                    </div>
+                `;
+
+                // Actualizar Tabla de Usuarios
+                const usersList = document.getElementById('admin-users-list');
+                usersList.innerHTML = '';
+                
+                data.users.forEach(u => {
+                    const date = new Intl.DateTimeFormat('es-ES', { dateStyle: 'medium' }).format(new Date(u.created_at));
+                    let roleBadge = '';
+                    if (u.role === 'admin') roleBadge = '<span class="bg-purple-100 text-purple-700 px-2.5 py-1 rounded-md text-xs font-bold uppercase">ADMIN</span>';
+                    else if (u.role === 'pro') roleBadge = '<span class="bg-blue-100 text-blue-700 px-2.5 py-1 rounded-md text-xs font-bold uppercase">PRO</span>';
+                    else roleBadge = '<span class="bg-gray-100 text-gray-600 px-2.5 py-1 rounded-md text-xs font-bold uppercase">FREE</span>';
+                    
+                    const disabledStr = currentUser.id === u.id ? 'disabled' : '';
+                    
+                    usersList.innerHTML += `
+                        <tr class="hover:bg-gray-50/50 transition">
+                            <td class="p-3 text-gray-500 font-mono text-xs">#${u.id}</td>
+                            <td class="p-3 font-semibold text-gray-800">${escapeHTML(u.email)}</td>
+                            <td class="p-3 text-gray-500 text-xs">${date}</td>
+                            <td class="p-3">${roleBadge}</td>
+                            <td class="p-3 text-center">
+                                <select autocomplete="off" onchange="changeUserRole('${u.id}', this.value)" ${disabledStr} class="text-xs font-medium border border-gray-200 rounded-lg px-2 py-1.5 outline-none bg-white focus:border-blue-500 transition ${disabledStr ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'}">
+                                    <option value="free" ${u.role === 'free' ? 'selected' : ''}>Mover a FREE</option>
+                                    <option value="pro" ${u.role === 'pro' ? 'selected' : ''}>Mover a PRO</option>
+                                    <option value="admin" ${u.role === 'admin' ? 'selected' : ''}>Hacer ADMIN</option>
+                                </select>
+                            </td>
+                        </tr>
+                    `;
+                });
+
+            } catch (error) {
+                console.error(error);
+                document.getElementById('admin-users-list').innerHTML = `<tr><td colspan="5" class="p-8 text-center text-red-500 font-medium">Error al cargar usuarios.</td></tr>`;
+            }
+        }
+
+        async function changeUserRole(userId, newRole) {
+            const token = localStorage.getItem('token');
+            try {
+                const response = await fetch(`/api/auth/users/${userId}/role`, {
+                    method: 'PUT',
+                    headers: { 
+                        'Content-Type': 'application/json',
+                        'Authorization': `Bearer ${token}` 
+                    },
+                    body: JSON.stringify({ role: newRole })
+                });
+
+                const data = await response.json();
+                if (!response.ok) throw new Error(data.error);
+
+                alert(data.message);
+                loadUsers(); // Recargar la tabla
+            } catch (error) {
+                alert(`Error: ${error.message}`);
+                loadUsers(); // Recargar para revertir select visualmente
+            }
+        }
+
+        function showAdminView(view, filter = 'all') {
+            const usersView = document.getElementById('admin-users-view');
+            const eventsView = document.getElementById('admin-events-view');
+            
+            if (view === 'users') {
+                usersView.classList.remove('hidden');
+                eventsView.classList.add('hidden');
+            } else if (view === 'events') {
+                usersView.classList.add('hidden');
+                eventsView.classList.remove('hidden');
+                
+                const title = document.getElementById('admin-events-title');
+                title.innerText = filter === 'pending' ? 'Incidencias Pendientes' : 'Todas las Incidencias';
+                
+                loadAdminEvents(filter);
+            }
+        }
+
+        async function loadAdminEvents(filter) {
+            const eventsList = document.getElementById('admin-events-list');
+            eventsList.innerHTML = '<tr><td colspan="4" class="p-8 text-center text-gray-400 font-medium">Cargando incidencias...</td></tr>';
+            
+            try {
+                const token = localStorage.getItem('token');
+                const response = await fetch(`/api/events/all?t=${Date.now()}`, {
+                    headers: { 'Authorization': `Bearer ${token}` }
+                });
+                if (!response.ok) throw new Error('Error al cargar eventos');
+                const apiEvents = await response.json();
+                
+                // Si el filtro es pending, mostramos pendientes.
+                // Si el filtro es all, podríamos excluir rejected para no ensuciar la vista
+                const filtered = filter === 'pending' 
+                    ? apiEvents.filter(e => e.status === 'pending')
+                    : apiEvents.filter(e => e.status !== 'rejected'); // No mostrar los revocados
+
+                eventsList.innerHTML = '';
+                if (filtered.length === 0) {
+                    eventsList.innerHTML = '<tr><td colspan="4" class="p-8 text-center text-gray-400 font-medium">No hay incidencias que mostrar.</td></tr>';
+                    return;
+                }
+
+                filtered.forEach(e => {
+                    let statusBadge = '';
+                    if (e.status === 'approved') statusBadge = '<span class="bg-green-100 text-green-700 px-2 py-0.5 rounded text-xs font-bold uppercase">APROBADO</span>';
+                    else if (e.status === 'rejected') statusBadge = '<span class="bg-red-100 text-red-700 px-2 py-0.5 rounded text-xs font-bold uppercase">RECHAZADO</span>';
+                    else statusBadge = '<span class="bg-orange-100 text-orange-700 px-2 py-0.5 rounded text-xs font-bold uppercase">PENDIENTE</span>';
+                    
+                    let actions = e.status === 'pending' 
+                        ? `<button onclick="moderateEvent('${e.id}', 'approve')" class="text-xs bg-green-500 hover:bg-green-600 text-white px-2 py-1 rounded shadow-sm mr-1">Aprobar</button>
+                           <button onclick="moderateEvent('${e.id}', 'reject')" class="text-xs bg-red-500 hover:bg-red-600 text-white px-2 py-1 rounded shadow-sm">Rechazar</button>`
+                        : (e.status === 'approved' 
+                            ? `<button onclick="moderateEvent('${e.id}', 'reject')" class="text-xs bg-red-50 hover:bg-red-100 text-red-600 px-2 py-1 rounded border border-red-200">Revocar</button>` 
+                            : '');
+
+                    eventsList.innerHTML += `
+                        <tr class="hover:bg-gray-50 border-b border-gray-100 last:border-0">
+                            <td class="p-3">
+                                <p class="text-sm font-semibold text-gray-800 line-clamp-1">${escapeHTML(e.title)}</p>
+                                <p class="text-xs text-gray-500 line-clamp-1">${escapeHTML(e.description || '')}</p>
+                            </td>
+                            <td class="p-3 whitespace-nowrap text-xs text-gray-500">
+                                ${new Intl.DateTimeFormat('es-ES', { dateStyle: 'short', timeStyle: 'short' }).format(new Date(e.start_time))}
+                            </td>
+                            <td class="p-3 whitespace-nowrap">${statusBadge}</td>
+                            <td class="p-3 text-right whitespace-nowrap">${actions}</td>
+                        </tr>
+                    `;
+                });
+            } catch (err) {
+                eventsList.innerHTML = `<tr><td colspan="4" class="p-8 text-center text-red-500 font-medium">Error: ${err.message}</td></tr>`;
+            }
+        }
+
+    </script>
+</body>
+</html>
